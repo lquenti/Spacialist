@@ -1,0 +1,31 @@
+# Keep the build context small and avoid leaking local state into the image.
+
+.git
+.github
+.gitignore
+
+# Docker metadata (not needed inside the build context)
+.dockerignore
+Dockerfile
+docker-compose*.yml
+.env
+.env.*
+
+# Local dependencies / build output (built inside the image instead)
+node_modules
+vendor
+public/build
+public/build_open
+public/hot
+public/storage
+
+# Local caches, logs and test artefacts
+bootstrap/cache/*.php
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+screenshots
+tests
+phpunit.xml
+codecov.yml
