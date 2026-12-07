@@ -207,10 +207,10 @@ the instance with `SPACIALIST_SEED=demo`.
 
 ## Runtime environment
 
-- `APP_ENV` (`local` by default for this demo) and `APP_DEBUG` (`false`) control
-  Laravel behaviour. Set `APP_DEBUG=true` in the instance env file for stack
-  traces. Switch to `APP_ENV=production` and keep `APP_DEBUG=false` for a real
-  deployment.
+- `APP_ENV` (`production` by default) and `APP_DEBUG` (`false`) control Laravel
+  behaviour. Set `APP_DEBUG=true` in the instance env file for stack traces.
+  Use `APP_ENV=local` in the env file only for development; in production,
+  destructive Artisan commands require `--force`.
 - `APP_KEY` is generated on first boot and stored in the instance’s storage
   volume at `storage/app/.app_key`, so sessions survive restarts. Set `APP_KEY`
   explicitly to use your own.
@@ -269,7 +269,7 @@ and the Traefik dashboard.
 
 This is an Apache + `mod_php` app container plus a Reverb container per
 instance, for local/private use. TLS is included, but only with a self-signed
-certificate. For a real deployment, replace it with a CA-issued certificate, set
-`APP_ENV=production` and `APP_DEBUG=false`, use unique Reverb secrets and a
-strong database password, configure backups and log rotation, and consider
-nginx + php-fpm or a dedicated runtime.
+certificate. For a real deployment, replace it with a CA-issued certificate,
+keep `APP_DEBUG=false`, use unique Reverb secrets and a strong database
+password, configure backups and log rotation, and consider nginx + php-fpm or a
+dedicated runtime.

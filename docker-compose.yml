@@ -16,7 +16,7 @@ x-common-env: &common-env
   # Fixed for this POC. It is compiled into the frontend and used for the CSRF
   # cookie name, so keeping it in one place avoids a mismatch.
   APP_NAME: Spacialist
-  APP_ENV: ${APP_ENV:-local}
+  APP_ENV: ${APP_ENV:-production}
   APP_DEBUG: ${APP_DEBUG:-false}
   DB_CONNECTION: pgsql
   DB_HOST: spacialist-db

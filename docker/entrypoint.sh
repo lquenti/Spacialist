@@ -10,7 +10,7 @@ cd /var/www/html
 # prefix. Sanctum (login/CSRF) compares the request origin against APP_URL, so
 # these must agree.
 # ---------------------------------------------------------------------------
-export APP_ENV="${APP_ENV:-local}"
+export APP_ENV="${APP_ENV:-production}"
 
 if [ -z "${APP_URL:-}" ]; then
     export APP_URL="http://localhost:${APP_PORT:-80}"
