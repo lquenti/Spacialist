@@ -6,9 +6,9 @@ cd /var/www/html
 # ---------------------------------------------------------------------------
 # APP_ENV / APP_DEBUG / APP_URL / APP_KEY are Laravel environment variables
 # (see config/app.php), not Apache settings. Apache always listens on :80
-# inside the container; APP_PORT is the *published* host port and is used to
-# derive a matching APP_URL. Sanctum (login/CSRF) compares the request origin
-# against APP_URL, so these two must agree.
+# inside the container; APP_URL is the browser-facing URL, including any path
+# prefix. Sanctum (login/CSRF) compares the request origin against APP_URL, so
+# these must agree.
 # ---------------------------------------------------------------------------
 export APP_ENV="${APP_ENV:-local}"
 
@@ -58,7 +58,7 @@ php artisan migrate --force
 #   SPACIALIST_SEED=false -> no seeding at all
 #
 # To disable, comment out the whole `if` block below or set
-# SPACIALIST_SEED=false in docker-compose.yml (or .env.docker).
+# SPACIALIST_SEED=false in the instance env file.
 # ---------------------------------------------------------------------------
 if [ "${SPACIALIST_SEED:-true}" != "false" ]; then
     ROLE_COUNT="$(php -r '
@@ -82,5 +82,15 @@ fi
 
 # The storage volume may be fresh and owned by root; make sure PHP can write.
 chown -R www-data:www-data storage bootstrap/cache
+
+# Apache proxies the Reverb WebSocket to this instance's Reverb. The target is
+# an instance-specific network alias: every Reverb container also joins the
+# shared DB network, where the plain `reverb` name would be ambiguous.
+REVERB_PROXY_HOST="${REVERB_PROXY_HOST:-reverb}"
+printf '%s\n' \
+    "ProxyPass /app/ ws://${REVERB_PROXY_HOST}:8080/app/" \
+    "ProxyPassReverse /app/ ws://${REVERB_PROXY_HOST}:8080/app/" \
+    > /etc/apache2/conf-available/spacialist-proxy.conf
+ln -sf ../conf-available/spacialist-proxy.conf /etc/apache2/conf-enabled/spacialist-proxy.conf
 
 exec "$@"

@@ -1,0 +1,66 @@
+# Static Traefik routes for the Spacialist instances.
+#
+# This file is the whole reverse-proxy config: one block per instance. To add
+# an instance, copy the project2 block, change project2 to the new INSTANCE,
+# and replace the Reverb key with that instance's REVERB_APP_KEY.
+#
+# Traefik watches this file, so no restart is needed after an edit.
+
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/traefik/certs/fullchain.pem
+        keyFile: /etc/traefik/certs/privkey.pem
+
+http:
+  routers:
+    # One router per instance handles the path prefix, the missing-trailing-
+    # slash redirect, and the WebSocket route. All three point at the same app.
+    project1:
+      rule: "PathPrefix(`/project1/`) || Path(`/project1`) || Path(`/app/6b9a4cfe6a7cc8259018ac4b8de7e284`)"
+      entryPoints: [websecure]
+      service: project1
+      middlewares: [project1-redirect, project1-strip]
+      tls: {}
+
+    project2:
+      rule: "PathPrefix(`/project2/`) || Path(`/project2`) || Path(`/app/b5786680ed629917b189c4e85b85b039`)"
+      entryPoints: [websecure]
+      service: project2
+      middlewares: [project2-redirect, project2-strip]
+      tls: {}
+
+  services:
+    project1:
+      loadBalancer:
+        servers:
+          - url: "http://app-project1:80"
+
+    project2:
+      loadBalancer:
+        servers:
+          - url: "http://app-project2:80"
+
+  middlewares:
+    # Only the exact /project1 path matches, so /app/<key> passes through.
+    project1-redirect:
+      redirectRegex:
+        regex: "^https?://([^/]+)/project1$"
+        replacement: "https://${1}/project1/"
+        permanent: true
+
+    # stripPrefix only changes paths that actually start with /project1.
+    project1-strip:
+      stripPrefix:
+        prefixes: ["/project1"]
+
+    project2-redirect:
+      redirectRegex:
+        regex: "^https?://([^/]+)/project2$"
+        replacement: "https://${1}/project2/"
+        permanent: true
+
+    project2-strip:
+      stripPrefix:
+        prefixes: ["/project2"]

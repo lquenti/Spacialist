@@ -1,27 +1,33 @@
-# Spacialist - local Docker demo
+# One Spacialist instance (app + Reverb) behind the shared Traefik proxy.
 #
-#   docker compose up --build      -> http://localhost:8090
+#   docker compose --env-file .env.project1 up -d --build
 #
-# Local demo only: Apache + mod_php, Reverb websockets, no TLS, no queue worker.
-# See DOCKER.md for details.
-name: spacialist
+# Shared Traefik and PostgreSQL live in docker-compose.infra.yml. Every
+# instance joins the external spacialist-proxy and spacialist-dbnet networks,
+# so it can be started/stopped independently.
+#
+# INSTANCE is the URL path (/project1/) and image name; STORAGE_VOLUME names the
+# persistent volume. Use only lowercase letters, digits and hyphens.
+name: spacialist-${INSTANCE:?set INSTANCE in the instance env file}
 
 # Shared by the app and Reverb containers. Both boot the same Laravel app, so
 # they need the same DB and Reverb credentials.
 x-common-env: &common-env
-  APP_NAME: ${APP_NAME:-Spacialist}
+  # Fixed for this POC. It is compiled into the frontend and used for the CSRF
+  # cookie name, so keeping it in one place avoids a mismatch.
+  APP_NAME: Spacialist
   APP_ENV: ${APP_ENV:-local}
   APP_DEBUG: ${APP_DEBUG:-false}
   DB_CONNECTION: pgsql
-  DB_HOST: db
+  DB_HOST: spacialist-db
   DB_PORT: 5432
-  DB_DATABASE: ${DB_DATABASE:-spacialist}
+  DB_DATABASE: ${DB_DATABASE:-${INSTANCE}}
   DB_USERNAME: ${DB_USERNAME:-spacialist}
   DB_PASSWORD: ${DB_PASSWORD:-spacialist}
-  REVERB_APP_ID: ${REVERB_APP_ID:-spacialist}
-  REVERB_APP_KEY: ${REVERB_APP_KEY:-spacialist-key}
-  REVERB_APP_SECRET: ${REVERB_APP_SECRET:-spacialist-secret}
-  REVERB_HOST: reverb
+  REVERB_APP_ID: ${REVERB_APP_ID:-${INSTANCE}}
+  REVERB_APP_KEY: ${REVERB_APP_KEY:?set REVERB_APP_KEY in the instance env file}
+  REVERB_APP_SECRET: ${REVERB_APP_SECRET:?set REVERB_APP_SECRET in the instance env file}
+  REVERB_HOST: reverb-${INSTANCE}
   REVERB_PORT: 8080
   REVERB_SCHEME: http
 
@@ -30,79 +36,87 @@ services:
     build:
       context: .
       args:
-        # Compiled into the frontend bundle; must match APP_NAME below.
-        VITE_APP_NAME: ${APP_NAME:-Spacialist}
-        # Browser-facing WebSocket endpoint. PUBLIC_HOST is the hostname/IP the
-        # browser uses to reach the app; the port is the published app port
-        # (Apache proxies /app/ to the internal reverb service).
-        # Changing PUBLIC_HOST or APP_PORT requires a rebuild.
-        VITE_REVERB_APP_KEY: ${REVERB_APP_KEY:-spacialist-key}
-        VITE_REVERB_HOST: ${PUBLIC_HOST:-localhost}
-        VITE_REVERB_PORT: ${APP_PORT:-8090}
-        VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-http}
-    image: spacialist:local
+        # Compiled into the frontend bundle; fixed for this POC.
+        VITE_APP_NAME: Spacialist
+        # Asset base and private-channel auth path for this URL prefix.
+        VITE_APP_PATH: /${INSTANCE}
+        VITE_REVERB_APP_KEY: ${REVERB_APP_KEY}
+        VITE_REVERB_HOST: ${PUBLIC_HOST:?set PUBLIC_HOST in the instance env file}
+        VITE_REVERB_PORT: 443
+        VITE_REVERB_SCHEME: https
+        VITE_REVERB_AUTH_ENDPOINT: /${INSTANCE}/broadcasting/auth
+    image: spacialist:${INSTANCE}
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
       # Apache's WebSocket ProxyPass resolves this name at startup.
       reverb:
         condition: service_started
-    ports:
-      # Change APP_PORT (or: APP_PORT=9000 docker compose up --build).
-      - "${APP_PORT:-8090}:80"
     environment:
       <<: *common-env
-      # Empty => entrypoint derives http://localhost:${APP_PORT}
-      APP_URL: ${APP_URL:-}
-      # Keep localhost access working when APP_URL is set to a public address.
-      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:8090,127.0.0.1:8090}
+      APP_URL: https://${PUBLIC_HOST}/${INSTANCE}
+      # Make route()/asset() respect the path prefix behind Traefik.
+      APP_FORCE_URL: "true"
+      # Scope the session and XSRF cookies to this instance's path so two
+      # instances on the same host do not overwrite each other's cookies.
+      APP_PATH: /${INSTANCE}
+      # Sanctum compares the browser Origin against this list; default covers
+      # the public host plus local checks. Override in the env file if needed.
+      SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-${PUBLIC_HOST},localhost,127.0.0.1}
+      SESSION_SECURE_COOKIE: "true"
       # Empty => entrypoint generates a key and persists it in the storage volume
       APP_KEY: ${APP_KEY:-}
-      APP_PORT: ${APP_PORT:-8090}
       CACHE_DRIVER: file
       SESSION_DRIVER: file
       QUEUE_DRIVER: sync
       MAIL_DRIVER: log
-      # Server-side broadcasts go to the internal reverb service.
+      # Server-side broadcasts go to this instance's Reverb. The alias is
+      # unique because all Reverbs share the DB network.
       BROADCAST_CONNECTION: reverb
+      REVERB_PROXY_HOST: reverb-${INSTANCE}
       # true = admin only | demo = demo dataset (fresh DB only) | false = off
       SPACIALIST_SEED: ${SPACIALIST_SEED:-true}
     volumes:
-      # Uploaded files survive rebuilds. Framework cache/sessions stay ephemeral.
+      # Uploaded files and the generated APP_KEY. Keep this volume when
+      # recreating the instance.
       - spacialist-storage:/var/www/html/storage/app
+    networks:
+      # Stable DNS name for Traefik's file-provider route, independent of the
+      # Compose-generated container name.
+      proxy:
+        aliases:
+          - app-${INSTANCE}
+      dbnet: {}
 
   reverb:
-    # Same image, different entrypoint. No published port: Apache in the app
-    # container proxies /app/ (WebSocket) to reverb:8080 on the internal network.
-    image: spacialist:local
+    # Same image, different entrypoint. No published port: Traefik routes the
+    # WebSocket to the app container, which proxies /app/ to this instance's
+    # Reverb over the shared DB network.
+    #
+    # The network alias must be unique. Every instance shares dbnet, so the
+    # plain Compose service name `reverb` would be ambiguous there.
+    image: spacialist:${INSTANCE}
     restart: unless-stopped
     entrypoint: ["php", "artisan"]
     command: ["reverb:start", "--host=0.0.0.0", "--port=8080"]
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
       <<: *common-env
-
-  db:
-    # Debian variant of the pair used in CI (postgis/postgis:16-3.5-alpine).
-    # POSTGRES_USER is created as a superuser, which the initial migration
-    # needs for `CREATE EXTENSION postgis`.
-    image: postgis/postgis:16-3.5
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${DB_DATABASE:-spacialist}
-      POSTGRES_USER: ${DB_USERNAME:-spacialist}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-spacialist}
-    volumes:
-      - spacialist-db:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
+    networks:
+      # Unique alias: the app reaches this Reverb by name on the shared DB
+      # network, where the plain `reverb` service alias is ambiguous.
+      dbnet:
+        aliases:
+          - reverb-${INSTANCE}
 
 volumes:
-  spacialist-db:
   spacialist-storage:
+    # Explicit per-instance name so it is not tied to the Compose project name.
+    # Override STORAGE_VOLUME only when reusing an older volume (e.g. project1).
+    name: ${STORAGE_VOLUME:-spacialist-${INSTANCE}-storage}
+
+networks:
+  proxy:
+    external: true
+    name: spacialist-proxy
+  dbnet:
+    external: true
+    name: spacialist-dbnet

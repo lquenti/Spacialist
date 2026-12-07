@@ -38,6 +38,12 @@ yarn-error.log
 yarn.lock
 .env
 .env.testing
+# Per-instance / infrastructure Compose env files. Keep the templates.
+.env.*
+!.env.*.example
+
+# Generated self-signed TLS material (mounted into Traefik)
+docker/tls/*.pem
 
 # Vite
 /public/build

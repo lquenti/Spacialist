@@ -11,6 +11,11 @@ docker-compose*.yml
 .env
 .env.*
 
+# Local TLS material (mounted into Traefik, never baked into the app image)
+docker/tls
+# Traefik static/dynamic config is mounted from the host, not needed in the app
+docker/traefik
+
 # Local dependencies / build output (built inside the image instead)
 node_modules
 vendor
